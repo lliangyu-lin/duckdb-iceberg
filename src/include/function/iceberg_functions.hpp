@@ -55,6 +55,7 @@ private:
 	static TableFunctionSet GetIcebergRewriteDataFilesFunction();
 	static TableFunctionSet GetIcebergRollbackToSnapshotFunction();
 	static TableFunctionSet GetIcebergMoveColumnFunction();
+	static vector<TableFunctionSet> GetIcebergBranchTagFunctions();
 };
 
 } // namespace duckdb
