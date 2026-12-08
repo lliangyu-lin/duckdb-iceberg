@@ -70,7 +70,7 @@ optional_ptr<const IcebergSnapshot> IcebergCommitState::GetLatestSnapshot() cons
 	if (written_snapshot) {
 		return *written_snapshot;
 	}
-	return GetTableMetadata().GetLatestSnapshot();
+	return GetTableMetadata().GetBranchSnapshot(table_info.transaction_data->write_branch);
 }
 
 int64_t IcebergCommitState::ReconstructTotalFilesSize(int32_t schema_id) {
@@ -211,7 +211,7 @@ void IcebergCommitState::LoadExistingManifests(DatabaseInstance &db,
                                                vector<IcebergManifestListEntry> &&existing_manifests) {
 	manifests = std::move(existing_manifests);
 	auto &metadata = GetTableMetadata();
-	auto current_snapshot = metadata.GetLatestSnapshot();
+	auto current_snapshot = GetLatestSnapshot();
 	if (manifests.empty() && current_snapshot) {
 		IcebergSnapshotScanInfo snapshot_info;
 		snapshot_info.snapshot = current_snapshot;

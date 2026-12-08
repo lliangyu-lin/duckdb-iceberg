@@ -1,0 +1,240 @@
+# name: test/sql/local/catalog_test_config_setup/catalog_agnostic/insert/test_insert_into_branch.test
+# description: INSERT commits to the branch set by iceberg_write_branch
+# group: [insert]
+
+require-env CATALOG_TEST_CONFIG_SETUP
+
+require-env TIMETRAVEL_SUPPORT
+
+require-env BRANCH_TAG_SUPPORT
+
+include test/sql/init_requires
+
+statement ok
+drop table if exists my_datalake.default.insert_into_branch;
+
+statement ok
+create table my_datalake.default.insert_into_branch (id INTEGER);
+
+statement ok
+insert into my_datalake.default.insert_into_branch values (1), (2);
+
+statement ok
+set variable main_start = (
+	select snapshot_id from iceberg_refs('my_datalake.default.insert_into_branch') where name = 'main'
+);
+
+statement ok
+select * from iceberg_create_branch('my_datalake.default.insert_into_branch', 'dev');
+
+statement ok
+select * from iceberg_create_tag('my_datalake.default.insert_into_branch', 'v1');
+
+statement ok
+set iceberg_write_branch = 'dev';
+
+statement ok
+insert into my_datalake.default.insert_into_branch values (3);
+
+statement ok
+set variable dev1 = (
+	select snapshot_id from iceberg_refs('my_datalake.default.insert_into_branch') where name = 'dev'
+);
+
+# Only the branch moves; its new snapshot descends from the branch's previous one
+query IIII
+select
+	(select count(*) from my_datalake.default.insert_into_branch),
+	(select snapshot_id = getvariable('main_start') from iceberg_refs('my_datalake.default.insert_into_branch') where name = 'main'),
+	(select parent_id = getvariable('main_start') from iceberg_snapshots('my_datalake.default.insert_into_branch') where snapshot_id = getvariable('dev1')),
+	(select type from iceberg_refs('my_datalake.default.insert_into_branch') where name = 'dev');
+----
+2	true	true	BRANCH
+
+query I
+select id from my_datalake.default.insert_into_branch AT (VERSION => getvariable('dev1')) order by id;
+----
+1
+2
+3
+
+# Main and the branch diverge
+statement ok
+reset iceberg_write_branch;
+
+statement ok
+insert into my_datalake.default.insert_into_branch values (10);
+
+statement ok
+set iceberg_write_branch = 'dev';
+
+statement ok
+insert into my_datalake.default.insert_into_branch values (4);
+
+statement ok
+set variable dev2 = (
+	select snapshot_id from iceberg_refs('my_datalake.default.insert_into_branch') where name = 'dev'
+);
+
+query I
+select parent_id = getvariable('dev1') from iceberg_snapshots('my_datalake.default.insert_into_branch') where snapshot_id = getvariable('dev2');
+----
+true
+
+query I
+select id from my_datalake.default.insert_into_branch AT (VERSION => getvariable('dev2')) order by id;
+----
+1
+2
+3
+4
+
+query I
+select id from my_datalake.default.insert_into_branch order by id;
+----
+1
+2
+10
+
+# The totals of the branch snapshot count the branch's rows
+query I
+select summary['total-records'] from iceberg_snapshots('my_datalake.default.insert_into_branch') where snapshot_id = getvariable('dev2');
+----
+4
+
+# In a transaction, reads of main don't see rows written to the branch
+statement ok
+begin;
+
+statement ok
+insert into my_datalake.default.insert_into_branch values (5);
+
+statement ok
+insert into my_datalake.default.insert_into_branch values (6);
+
+query I
+select count(*) from my_datalake.default.insert_into_branch;
+----
+3
+
+statement ok
+commit;
+
+statement ok
+set variable dev3 = (
+	select snapshot_id from iceberg_refs('my_datalake.default.insert_into_branch') where name = 'dev'
+);
+
+query I
+select id from my_datalake.default.insert_into_branch AT (VERSION => getvariable('dev3')) order by id;
+----
+1
+2
+3
+4
+5
+6
+
+query I
+select count(*) from my_datalake.default.insert_into_branch;
+----
+3
+
+# A transaction writes to one branch
+statement ok
+begin;
+
+statement ok
+insert into my_datalake.default.insert_into_branch values (7);
+
+statement ok
+reset iceberg_write_branch;
+
+statement error
+insert into my_datalake.default.insert_into_branch values (7);
+----
+Cannot write to branch main: this transaction already wrote to branch dev of table "insert_into_branch"
+
+statement ok
+rollback;
+
+# A branch created in the same transaction
+statement ok
+begin;
+
+statement ok
+select * from iceberg_create_branch('my_datalake.default.insert_into_branch', 'audit');
+
+statement ok
+set iceberg_write_branch = 'audit';
+
+statement ok
+insert into my_datalake.default.insert_into_branch values (20);
+
+statement ok
+commit;
+
+statement ok
+set variable audit1 = (
+	select snapshot_id from iceberg_refs('my_datalake.default.insert_into_branch') where name = 'audit'
+);
+
+query I
+select id from my_datalake.default.insert_into_branch AT (VERSION => getvariable('audit1')) order by id;
+----
+1
+2
+10
+20
+
+# Errors
+
+statement ok
+set iceberg_write_branch = 'missing';
+
+statement error
+insert into my_datalake.default.insert_into_branch values (8);
+----
+Branch does not exist: missing
+
+statement ok
+set iceberg_write_branch = 'v1';
+
+statement error
+insert into my_datalake.default.insert_into_branch values (8);
+----
+Ref v1 is a tag not a branch
+
+statement ok
+set iceberg_write_branch = 'dev';
+
+statement error
+delete from my_datalake.default.insert_into_branch where id = 1;
+----
+Only INSERT supports writing to a branch other than main (iceberg_write_branch is 'dev')
+
+statement error
+update my_datalake.default.insert_into_branch set id = 11 where id = 1;
+----
+Only INSERT supports writing to a branch other than main
+
+statement error
+merge into my_datalake.default.insert_into_branch t using (select 30 as id) s on t.id = s.id
+when not matched then insert values (s.id);
+----
+Only INSERT supports writing to a branch other than main
+
+statement ok
+reset iceberg_write_branch;
+
+query I
+select id from my_datalake.default.insert_into_branch order by id;
+----
+1
+2
+10
+
+query I
+select count(*) from my_datalake.default.insert_into_branch AT (VERSION => getvariable('dev3'));
+----
+6

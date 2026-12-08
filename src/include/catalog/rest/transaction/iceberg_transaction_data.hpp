@@ -91,6 +91,8 @@ private:
 	void AddSnapshotUpdate(ClientContext &context, unique_ptr<IcebergAddSnapshot> add_snapshot,
 	                       IcebergManifestDeletes &&altered_manifests, bool merge_action);
 	void VerifyCanChangeRefs() const;
+	//! Takes the branch from iceberg_write_branch for the first snapshot; later snapshots must use the same one
+	void SetWriteBranch(ClientContext &context, bool supports_branch);
 	//! Requires the ref to still be as this transaction first saw it, once per ref
 	void RequireRefUnchanged(const IcebergTableMetadata &metadata, const string &ref_name);
 
@@ -155,6 +157,8 @@ public:
 	bool contains_overwrite = false;
 	//! Branches and tags this transaction sets or removes
 	unordered_set<string> changed_refs;
+	//! The branch the transaction's snapshots commit to
+	string write_branch = "main";
 	mutable mutex lock;
 };
 

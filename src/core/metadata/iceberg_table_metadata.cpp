@@ -179,6 +179,20 @@ optional_ptr<const IcebergSnapshot> IcebergTableMetadata::GetLatestSnapshot() co
 	return GetSnapshotById(*current_snapshot_id);
 }
 
+optional_ptr<const IcebergSnapshot> IcebergTableMetadata::GetBranchSnapshot(const string &branch) const {
+	if (branch == "main") {
+		return GetLatestSnapshot();
+	}
+	auto ref = FindRef(branch);
+	if (!ref) {
+		throw InvalidInputException("Branch does not exist: %s", branch);
+	}
+	if (!StringUtil::CIEquals(ref->type, "branch")) {
+		throw InvalidInputException("Ref %s is a tag not a branch", branch);
+	}
+	return GetSnapshotById(ref->snapshot_id);
+}
+
 const IcebergTableSchema &IcebergTableMetadata::GetLatestSchema() const {
 	return GetSchemaFromId(current_schema_id);
 }

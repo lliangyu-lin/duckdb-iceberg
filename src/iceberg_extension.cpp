@@ -167,6 +167,10 @@ static void LoadInternal(ExtensionLoader &loader) {
 	    "values of its PARTITION clause, every row when there are none; 'dynamic' replaces the partitions that "
 	    "receive rows",
 	    LogicalType::VARCHAR, Value("static"), SetPartitionOverwriteMode);
+	config.AddExtensionOption(WRITE_BRANCH_CONFIG_VARIABLE,
+	                          "The existing branch of an Iceberg table that INSERT commits to. Other writes only "
+	                          "support 'main'",
+	                          LogicalType::VARCHAR, Value("main"));
 	config.AddExtensionOption(ENABLE_MANIFEST_CACHE_CONFIG_VARIABLE,
 	                          "Cache immutable parsed Iceberg manifests and delete candidate indexes",
 	                          LogicalType::BOOLEAN, Value::BOOLEAN(true));

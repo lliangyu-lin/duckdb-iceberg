@@ -108,6 +108,8 @@ public:
 	static string GetMetaDataPath(ClientContext &context, const string &path, FileSystem &fs,
 	                              const IcebergOptions &options);
 	optional_ptr<const IcebergSnapshot> GetLatestSnapshot() const;
+	//! Throws if the table has no such branch
+	optional_ptr<const IcebergSnapshot> GetBranchSnapshot(const string &branch) const;
 	const IcebergTableSchema &GetLatestSchema() const;
 	bool HasPartitionSpec() const;
 	const IcebergPartitionSpec &GetLatestPartitionSpec() const;
