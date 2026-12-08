@@ -117,23 +117,24 @@ static string ConstructTableUpdateJSON(rest_api_objects::CommitTableRequest &tab
 	return RESTObjectToJSONString(table_change);
 }
 
-static rest_api_objects::TableRequirement CreateAssertRefSnapshotIdRequirement(const IcebergSnapshot &old_snapshot) {
+static rest_api_objects::TableRequirement CreateAssertRefSnapshotIdRequirement(const string &ref,
+                                                                               const IcebergSnapshot &old_snapshot) {
 	rest_api_objects::TableRequirement req;
 	req.assert_ref_snapshot_id = rest_api_objects::AssertRefSnapshotId();
 
 	auto &res = *req.assert_ref_snapshot_id;
-	res.ref = "main";
+	res.ref = ref;
 	res.snapshot_id = old_snapshot.snapshot_id;
 	res.type = "assert-ref-snapshot-id";
 	return req;
 }
 
-static rest_api_objects::TableRequirement CreateAssertNoSnapshotRequirement() {
+static rest_api_objects::TableRequirement CreateAssertNoSnapshotRequirement(const string &ref) {
 	rest_api_objects::TableRequirement req;
 	req.assert_ref_snapshot_id = rest_api_objects::AssertRefSnapshotId();
 
 	auto &res = *req.assert_ref_snapshot_id;
-	res.ref = "main";
+	res.ref = ref;
 	res.type = "assert-ref-snapshot-id";
 	return req;
 }
@@ -235,13 +236,17 @@ static void CreateTableRequirements(DatabaseInstance &db, ClientContext &context
 		auto uuid_requirement = AssertTableUUIDRequirement(transaction_data.initial_table_uuid);
 		uuid_requirement.CreateRequirement(db, context, commit_state);
 	}
+	auto &branch = transaction_data.write_branch;
 	if (transaction_data.replaces_table) {
 		AssertRefSnapshotId requirement(transaction_data.initial_snapshot_id);
 		requirement.CreateRequirement(db, context, commit_state);
+	} else if (transaction_data.changed_refs.count(branch)) {
+		//! Already asserted when this transaction created the branch
 	} else if (current_snapshot && !transaction_data.alters.empty()) {
-		commit_state.table_change.requirements.push_back(CreateAssertRefSnapshotIdRequirement(*current_snapshot));
+		commit_state.table_change.requirements.push_back(
+		    CreateAssertRefSnapshotIdRequirement(branch, *current_snapshot));
 	} else if (!current_snapshot && !transaction_data.alters.empty() && !has_assert_create) {
-		commit_state.table_change.requirements.push_back(CreateAssertNoSnapshotRequirement());
+		commit_state.table_change.requirements.push_back(CreateAssertNoSnapshotRequirement(branch));
 	}
 }
 
@@ -345,7 +350,7 @@ static SingleTableStagedCommit StageSingleTableCommit(DatabaseInstance &db, Iceb
 	table_change.identifier->name = table_info.name;
 
 	auto &metadata = commit_state.table_info.GetMetadata();
-	auto current_snapshot = metadata.GetLatestSnapshot();
+	auto current_snapshot = commit_state.GetLatestSnapshot();
 	auto &transaction_data = *commit_state.table_info.transaction_data;
 	transaction_data.VerifyMergeDeletesComplete();
 	// Nessie ignores removal of main. Without a new snapshot, it would retain the old rows under the new schema.
@@ -375,7 +380,7 @@ static SingleTableStagedCommit StageSingleTableCommit(DatabaseInstance &db, Iceb
 
 	if (!transaction_data.alters.empty()) {
 		auto &snapshot = *commit_state.GetLatestSnapshot();
-		SetSnapshotRef set_snapshot_ref(snapshot.snapshot_id);
+		SetSnapshotRef set_snapshot_ref(snapshot.snapshot_id, transaction_data.write_branch);
 		set_snapshot_ref.CreateUpdate(db, context, commit_state);
 	}
 

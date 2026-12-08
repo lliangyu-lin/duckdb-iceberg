@@ -127,8 +127,10 @@ static unique_ptr<FunctionData> IcebergScanPlanBind(ClientContext &context, Tabl
 		scan_info = make_shared_ptr<IcebergScanInfo>(
 		    metadata.GetMetadataPath(fs), table_entry->table_info.GetMetadataOwner(), snapshot, schema,
 		    IcebergFileSecret("", std::to_string(table_entry->catalog.GetOid())));
-		if (options.snapshot_lookup->IsLatest() && table_entry->table_info.transaction_data) {
-			scan_info->transaction_data = table_entry->table_info.transaction_data.get();
+		auto &transaction_data = table_entry->table_info.transaction_data;
+		//! Snapshots staged for another branch are not part of main
+		if (options.snapshot_lookup->IsLatest() && transaction_data && transaction_data->write_branch == "main") {
+			scan_info->transaction_data = transaction_data.get();
 		}
 	} else {
 		auto resolved = IcebergUtils::ResolveTableMetadata(context, input_string, options);

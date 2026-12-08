@@ -15,6 +15,7 @@
 #include "planning/metadata_io/manifest/iceberg_manifest_reader.hpp"
 #include "planning/metadata_io/manifest_list/iceberg_manifest_list_reader.hpp"
 #include "execution/operator/iceberg_merge_delete_collector.hpp"
+#include "iceberg_options.hpp"
 
 namespace duckdb {
 
@@ -58,11 +59,12 @@ static void LoadMissingManifestCounts(ClientContext &context, const IcebergTable
 }
 
 static optional<int64_t> LoadExistingManifestList(ClientContext &context, const IcebergTableMetadata &metadata,
+                                                  const string &branch,
                                                   vector<IcebergManifestListEntry> &existing_manifest_list,
                                                   optional_ptr<const vector<IcebergManifestListEntry>> manifest_list) {
 	existing_manifest_list.clear();
 
-	auto current_snapshot = metadata.GetLatestSnapshot();
+	auto current_snapshot = metadata.GetBranchSnapshot(branch);
 	if (!current_snapshot) {
 		return {};
 	}
@@ -259,7 +261,7 @@ void IcebergTransactionData::CacheExistingManifestList(
 	if (!alters.empty()) {
 		return;
 	}
-	base_snapshot_id = LoadExistingManifestList(context, metadata, existing_manifest_list, manifest_list);
+	base_snapshot_id = LoadExistingManifestList(context, metadata, write_branch, existing_manifest_list, manifest_list);
 	scan_sequence_number = IcebergSnapshot::NextSequenceNumber(metadata.last_sequence_number);
 }
 
@@ -269,6 +271,7 @@ void IcebergTransactionData::AddSnapshot(ClientContext &context, IcebergSnapshot
 	//! Serialize snapshot operations so transaction scans retain their insertion order.
 	lock_guard<mutex> guard(lock);
 	VerifyNoSnapshotExpiration(updates, "Data changes");
+	SetWriteBranch(context, operation == IcebergSnapshotOperationType::APPEND && !merge_action);
 
 	auto &table_metadata = table_info.GetMetadata();
 	CacheExistingManifestList(context, guard, table_metadata);
@@ -323,6 +326,25 @@ void IcebergTransactionData::VerifyCanAddSnapshot() const {
 	}
 }
 
+void IcebergTransactionData::SetWriteBranch(ClientContext &context, bool supports_branch) {
+	string branch = "main";
+	Value setting;
+	if (context.TryGetCurrentSetting(WRITE_BRANCH_CONFIG_VARIABLE, setting) && !setting.IsNull()) {
+		branch = setting.GetValue<string>();
+	}
+	if (branch != "main" && (!supports_branch || replaces_table)) {
+		throw NotImplementedException("Only INSERT supports writing to a branch other than main (%s is '%s')",
+		                              WRITE_BRANCH_CONFIG_VARIABLE, branch);
+	}
+	if (alters.empty()) {
+		write_branch = branch;
+	} else if (branch != write_branch) {
+		throw InvalidInputException("Cannot write to branch %s: this transaction already wrote to branch %s of "
+		                            "table \"%s\"",
+		                            branch, write_branch, table_info.name);
+	}
+}
+
 void IcebergTransactionData::AddSnapshotUpdate(ClientContext &context, unique_ptr<IcebergAddSnapshot> add_snapshot,
                                                IcebergManifestDeletes &&altered_manifests, bool merge_action) {
 	VerifyCanAddSnapshot();
@@ -360,6 +382,7 @@ void IcebergTransactionData::AddDeleteSnapshot(ClientContext &context, partition
 	//! Serialize snapshot operations so transaction scans retain their insertion order.
 	lock_guard<mutex> guard(lock);
 	VerifyNoSnapshotExpiration(updates, "Data changes");
+	SetWriteBranch(context, false);
 
 	auto &table_metadata = table_info.GetMetadata();
 	CacheExistingManifestList(context, guard, table_metadata);
@@ -379,6 +402,7 @@ void IcebergTransactionData::AddOverwriteSnapshot(ClientContext &context, vector
 	//! Serialize snapshot operations so transaction scans retain their insertion order.
 	lock_guard<mutex> guard(lock);
 	VerifyNoSnapshotExpiration(updates, "Data changes");
+	SetWriteBranch(context, false);
 
 	auto &table_metadata = table_info.GetMetadata();
 	CacheExistingManifestList(context, guard, table_metadata, manifest_list);
@@ -410,6 +434,7 @@ void IcebergTransactionData::AddUpdateSnapshot(ClientContext &context, partition
 	//! Serialize snapshot operations so transaction scans retain their insertion order.
 	lock_guard<mutex> guard(lock);
 	VerifyNoSnapshotExpiration(updates, "Data changes");
+	SetWriteBranch(context, false);
 
 	auto &table_metadata = table_info.GetMetadata();
 

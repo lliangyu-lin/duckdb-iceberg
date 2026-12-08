@@ -41,6 +41,8 @@ static constexpr const char *ENABLE_TABLE_STATISTICS_CONFIG_VARIABLE = "iceberg_
 static constexpr bool DEFAULT_ENABLE_TABLE_STATISTICS = true;
 // Which rows INSERT OVERWRITE replaces: 'static' or 'dynamic'.
 static constexpr const char *PARTITION_OVERWRITE_MODE_CONFIG_VARIABLE = "iceberg_partition_overwrite_mode";
+// The branch an INSERT commits to. Other writes only support main.
+static constexpr const char *WRITE_BRANCH_CONFIG_VARIABLE = "iceberg_write_branch";
 
 // Controls structural Puffin footer verification for deletion-vector files. When skipping is
 // enabled the deletion vector is read by the manifest's offset and length, which permits
